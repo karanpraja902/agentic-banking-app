@@ -1,3 +1,11 @@
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: JsonValue }
+  | JsonValue[];
+
 export interface ChatSession {
   session_id: string;
   user_id: string;
@@ -16,7 +24,7 @@ export interface ChatHistory {
   content: string;
 
   model_name: string;
-  content_filter_results: Record<string, any>;
+  content_filter_results: Record<string, JsonValue>;
   total_tokens: number;
   completion_tokens: number;
   prompt_tokens: number;
@@ -25,8 +33,8 @@ export interface ChatHistory {
   tool_call_id?: string;
   tool_input_id?: string;
   tool_name?: string;
-  tool_input?: Record<string, any>;
-  tool_output?: Record<string, any>;
+  tool_input?: Record<string, JsonValue>;
+  tool_output?: Record<string, JsonValue>;
 
   finish_reason?: string;
   response_time_ms?: number;
@@ -41,8 +49,8 @@ export interface ToolUsage {
   message_id: string;
   trace_id: string;
   tool_name: string;
-  tool_input: Record<string, any>;
-  tool_output?: Record<string, any>;
+  tool_input: Record<string, JsonValue>;
+  tool_output?: Record<string, JsonValue>;
   tool_id?: string;
   status: 'pending' | 'success' | 'error' | 'timeout';
   tokens_used?: number;
@@ -52,7 +60,7 @@ export interface ToolDefinition {
   id: string;
   name: string;
   description?: string;
-  input_schema: Record<string, any>;
+  input_schema: Record<string, JsonValue>;
   version: string;
   cost_per_call_cents: number;
   is_active: boolean;

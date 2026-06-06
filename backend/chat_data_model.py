@@ -136,6 +136,7 @@ def init_chat_db(database):
             """Add all messages in a trace to the chat history"""
             trace_id = str(uuid.uuid4())
             message_list= _to_json_primitive(serialized_messages)
+            tool_call_dict = {}
             print("New trace_id generated. Adding all messages for trace_id:", trace_id)
             for msg in message_list:
                 if msg['type'] == 'human':
@@ -151,7 +152,8 @@ def init_chat_db(database):
                     print("Adding tool message to chat history")
                     tool_result_dict = self.add_tool_result_message(msg, trace_id)
                     tool_call_dict.update(tool_result_dict)
-                    _ = self.log_tool_usage(tool_call_dict, trace_id)
+                    if tool_call_dict.get("tool_call_id") and tool_call_dict.get("tool_name"):
+                        _ = self.log_tool_usage(tool_call_dict, trace_id)
             res = "All trace messages added..."
             self.update_session_timestamp()
             return res

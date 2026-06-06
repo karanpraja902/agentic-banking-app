@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { User, Bell, Settings, LogOut, Menu, X } from 'lucide-react';
+import { User, Bell, Settings, Menu, X } from 'lucide-react';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -15,6 +15,8 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, onTabChange }) => 
     { id: 'transactions', label: 'Transactions', icon: '💳' },
     { id: 'transfer', label: 'Transfer', icon: '🔄' },
     { id: 'analytics', label: 'Analytics', icon: '📊' },
+    { id: 'chat-sessions', label: 'Sessions', icon: '💬' },
+    { id: 'tool-analytics', label: 'Tools', icon: '🛠️' },
   ];
 
   return (

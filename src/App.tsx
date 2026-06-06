@@ -14,6 +14,15 @@ import type { Account, Transaction } from './types/banking';
 
 const API_URL = 'http://127.0.0.1:5001/api';
 
+type ExternalTransferDetails = {
+  name: string;
+  account_number: string;
+  routing_number: string;
+  bank_name: string;
+};
+
+type TransferRequest = Pick<Transaction, 'amount' | 'type' | 'description' | 'category'>;
+
 function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -53,8 +62,12 @@ function App() {
     }
   };
 
-  // This function now just triggers a refresh, as the chatbot handles the transaction logic.
- const handleTransactionComplete = async (transactionData: Omit<Transaction, 'id' | 'created_at' | 'status'>, fromAccountName: string, toAccountName?: string) => {
+  const handleTransactionComplete = async (
+    transactionData: TransferRequest,
+    fromAccountName: string,
+    toAccountName?: string,
+    externalDetails?: ExternalTransferDetails
+  ) => {
     setLoading(true);
     setError(null);
     try {
@@ -64,6 +77,7 @@ function App() {
         body: JSON.stringify({
           from_account_name: fromAccountName,
           to_account_name: toAccountName,
+          to_external_details: externalDetails,
           amount: transactionData.amount,
           description: transactionData.description
         }),
@@ -77,9 +91,9 @@ function App() {
       // Transaction successful, now reload all data
       await loadBankingData();
 
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error completing transaction:', error);
-      setError(error.message || 'An unexpected error occurred during the transaction.');
+      setError(error instanceof Error ? error.message : 'An unexpected error occurred during the transaction.');
     } finally {
       setLoading(false);
     }
@@ -95,13 +109,12 @@ function App() {
       });
       if (!response.ok) throw new Error('Account creation failed.');
       const newAccount = await response.json();
-      // Refresh all data to get the new account list
       await loadBankingData();
-      return newAccount; // Return new account details if needed
+      return newAccount;
     } catch (err) {
       console.error("Error creating account:", err);
       setError("There was an error creating the new account.");
-      throw err; // Re-throw to be caught by the calling component
+      throw err;
     }
   };
 
@@ -116,7 +129,6 @@ function App() {
       case 'transactions':
         return <Transactions transactions={transactions} accounts={accounts} />;
       case 'transfer':
-        // Pass both handlers to the Transfer component
         return <Transfer accounts={accounts} onTransactionComplete={handleTransactionComplete} onAccountCreate={handleAccountCreate} />;
       case 'analytics':
         return <Analytics transactions={transactions} accounts={accounts} />;

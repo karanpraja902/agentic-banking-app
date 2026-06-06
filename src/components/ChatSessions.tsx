@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { AnalyticsAPI } from '../services/analyticsApi';
 import type { ChatSession } from '../types/analytics';
-import { Calendar, MessageSquare, Download, Trash2, RefreshCw, AlertCircle } from 'lucide-react';
+import { Calendar, MessageSquare, Trash2, RefreshCw, AlertCircle } from 'lucide-react';
 
 const ChatSessions: React.FC = () => {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -120,7 +120,7 @@ const ChatSessions: React.FC = () => {
             {error.includes('Failed to fetch') && (
               <div className="mt-1 text-sm">
                 Make sure the analytics server is running on port 5002. 
-                Run: <code className="bg-red-100 px-1 rounded">python run_both_apps.py</code>
+                Run: <code className="bg-red-100 px-1 rounded">python launcher.py</code>
               </div>
             )}
           </div>
@@ -162,14 +162,6 @@ const ChatSessions: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  {/* <button
-                    onClick={() => handleExportSession(session.session_id)}
-                    className="bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700 flex items-center gap-1"
-                    disabled={!isConnected}
-                  >
-                    <Download className="h-4 w-4" />
-                    Export
-                  </button> */}
                   <button
                     onClick={() => handleDeleteSession(session.session_id)}
                     className="bg-red-600 text-white px-3 py-1 rounded hover:bg-red-700 flex items-center gap-1"

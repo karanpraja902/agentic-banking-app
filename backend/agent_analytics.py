@@ -6,25 +6,31 @@ from dotenv import load_dotenv
 from sqlalchemy.pool import QueuePool
 
 from chat_data_model import init_chat_db
-from shared.db_connect import fabricsql_connection_agentic_db
+from shared.db_connect import fabricsql_connection_agentic_db, get_agentic_database_uri, is_local_sqlite_uri
 
 load_dotenv(override=True)
 
 app = Flask(__name__)
 CORS(app)
 
-# Database configuration for Fabric SQL (analytics data)
+# Database configuration for SQL Server (agent analytics data)
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['SQLALCHEMY_DATABASE_URI'] = "mssql+pyodbc://"
-app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
-    'creator': fabricsql_connection_agentic_db,
-    'poolclass': QueuePool,
-    'pool_size': 5,
-    'max_overflow': 10,
-    'pool_pre_ping': True,
-    'pool_recycle': 3600,
-    'pool_reset_on_return': 'rollback'
-}
+agentic_database_uri = get_agentic_database_uri()
+app.config['SQLALCHEMY_DATABASE_URI'] = agentic_database_uri
+if is_local_sqlite_uri(agentic_database_uri):
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+        'connect_args': {'check_same_thread': False},
+    }
+else:
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+        'creator': fabricsql_connection_agentic_db,
+        'poolclass': QueuePool,
+        'pool_size': 5,
+        'max_overflow': 10,
+        'pool_pre_ping': True,
+        'pool_recycle': 3600,
+        'pool_reset_on_return': 'rollback'
+    }
 
 db = SQLAlchemy(app)
 

@@ -1,11 +1,30 @@
 import React, { useState } from 'react';
-import { ArrowRight, Check, AlertCircle, CreditCard, PiggyBank, ExternalLink, PlusCircle } from 'lucide-react';
+import { ArrowRight, Check, AlertCircle } from 'lucide-react';
 import type { Account, Transaction } from '../types/banking';
+
+type NewAccountResponse = {
+  account_name?: string;
+  name?: string;
+};
+
+type ExternalTransferDetails = {
+  name: string;
+  account_number: string;
+  routing_number: string;
+  bank_name: string;
+};
+
+type TransferRequest = Pick<Transaction, 'amount' | 'type' | 'description' | 'category'>;
 
 interface TransferProps {
   accounts: Account[];
-  onTransactionComplete: (transaction: Omit<Transaction, 'id' | 'created_at' | 'status'>, fromAccountName: string, toAccountName?: string) => void;
-  onAccountCreate: (accountData: { account_type: 'checking' | 'savings', name: string, balance: number }) => Promise<any>;
+  onTransactionComplete: (
+    transaction: TransferRequest,
+    fromAccountName: string,
+    toAccountName?: string,
+    externalDetails?: ExternalTransferDetails
+  ) => Promise<void>;
+  onAccountCreate: (accountData: { account_type: 'checking' | 'savings', name: string, balance: number }) => Promise<NewAccountResponse>;
 }
 
 const Transfer: React.FC<TransferProps> = ({ accounts, onTransactionComplete, onAccountCreate }) => {
@@ -16,13 +35,13 @@ const Transfer: React.FC<TransferProps> = ({ accounts, onTransactionComplete, on
   const [description, setDescription] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
   
   // State for creating a new account
   const [isCreatingNewAccount, setIsCreatingNewAccount] = useState(false);
   const [newAccountName, setNewAccountName] = useState('');
   const [newAccountType, setNewAccountType] = useState<'checking' | 'savings'>('checking');
   
-  // State for external transfers remains the same
   const [externalRecipient, setExternalRecipient] = useState({
     name: '',
     accountNumber: '',
@@ -30,52 +49,52 @@ const Transfer: React.FC<TransferProps> = ({ accounts, onTransactionComplete, on
     bankName: ''
   });
 
-
-  const getAccountIcon = (type: string) => {
-    switch (type) {
-      case 'checking': return <CreditCard className="h-5 w-5 text-blue-600" />;
-      case 'savings': return <PiggyBank className="h-5 w-5 text-green-600" />;
-      default: return <CreditCard className="h-5 w-5 text-gray-600" />;
-    }
-  };
-
   const handleTransfer = async () => {
     const fromAcc = accounts.find(acc => acc.id === fromAccount);
-    if (!fromAcc || !amount) return;
+    const transferAmount = parseFloat(amount);
+    if (!fromAcc || !Number.isFinite(transferAmount) || transferAmount <= 0) return;
+    if (transferAmount > fromAcc.balance) {
+      setLocalError('Insufficient funds for this transfer.');
+      return;
+    }
 
     setIsProcessing(true);
+    setLocalError(null);
 
     try {
         let toAccName: string | undefined = undefined;
+        let externalDetails: ExternalTransferDetails | undefined = undefined;
 
         if (isCreatingNewAccount && newAccountName) {
-            // Step 1: Create the new account first
             const newAccountResponse = await onAccountCreate({
                 name: newAccountName,
                 account_type: newAccountType,
-                balance: 0 // Start with 0 balance before transfer
+                balance: 0
             });
-            // The new account's name is what we'll use for the transfer tool
-            toAccName = newAccountResponse.name;
+            toAccName = newAccountResponse.name ?? newAccountResponse.account_name;
         } else if (transferType === 'internal') {
             const toAcc = accounts.find(acc => acc.id === toAccount);
             toAccName = toAcc?.name;
+        } else {
+            externalDetails = {
+                name: externalRecipient.name,
+                account_number: externalRecipient.accountNumber,
+                routing_number: externalRecipient.routingNumber,
+                bank_name: externalRecipient.bankName
+            };
         }
 
-        // Step 2: Perform the transaction via the backend handler
         const newTransactionData = {
-            amount: parseFloat(amount),
-            type: 'transfer' as 'transfer',
+            amount: transferAmount,
+            type: 'transfer' as const,
             description: description || (transferType === 'internal' ? 'Internal Transfer' : `Transfer to ${externalRecipient.name}`),
             category: 'Transfer',
-            // Backend handles linking accounts by name now via the tool
         };
         
-        await onTransactionComplete(newTransactionData, fromAcc.name, toAccName);
+        await onTransactionComplete(newTransactionData, fromAcc.name, toAccName, externalDetails);
         
         setShowConfirmation(true);
         setTimeout(() => {
-            // Reset form
             setShowConfirmation(false);
             setFromAccount('');
             setToAccount('');
@@ -83,11 +102,12 @@ const Transfer: React.FC<TransferProps> = ({ accounts, onTransactionComplete, on
             setDescription('');
             setIsCreatingNewAccount(false);
             setNewAccountName('');
+            setExternalRecipient({ name: '', accountNumber: '', routingNumber: '', bankName: '' });
         }, 3000);
 
     } catch (error) {
         console.error("Transfer failed:", error);
-        // Add user-facing error message
+        setLocalError(error instanceof Error ? error.message : 'Transfer failed. Please try again.');
     } finally {
         setIsProcessing(false);
     }
@@ -96,6 +116,21 @@ const Transfer: React.FC<TransferProps> = ({ accounts, onTransactionComplete, on
   const selectedFromAccount = accounts.find(acc => acc.id === fromAccount);
   const selectedToAccount = accounts.find(acc => acc.id === toAccount);
   const transferAmount = parseFloat(amount) || 0;
+  const externalTransferReady = Boolean(
+    externalRecipient.name &&
+    externalRecipient.accountNumber &&
+    externalRecipient.routingNumber &&
+    externalRecipient.bankName
+  );
+  const canSubmit = Boolean(
+    fromAccount &&
+    transferAmount > 0 &&
+    (!selectedFromAccount || transferAmount <= selectedFromAccount.balance) &&
+    (
+      (transferType === 'internal' && (toAccount || (isCreatingNewAccount && newAccountName))) ||
+      (transferType === 'external' && externalTransferReady)
+    )
+  );
 
   if (showConfirmation) {
     return (
@@ -113,11 +148,35 @@ const Transfer: React.FC<TransferProps> = ({ accounts, onTransactionComplete, on
     <div className="max-w-4xl mx-auto space-y-6">
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
         <h2 className="text-2xl font-bold text-gray-900 mb-6">Transfer Money</h2>
+        {localError && (
+            <div className="mb-6 flex items-center rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                <AlertCircle className="mr-2 h-4 w-4" />
+                {localError}
+            </div>
+        )}
         
-        {/* Form Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
             <div className="space-y-6">
-                {/* From Account */}
+                <div className="grid grid-cols-2 rounded-lg bg-gray-100 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setTransferType('internal')}
+                      className={`rounded-md px-4 py-2 text-sm font-medium ${transferType === 'internal' ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-600'}`}
+                    >
+                      Internal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTransferType('external');
+                        setIsCreatingNewAccount(false);
+                      }}
+                      className={`rounded-md px-4 py-2 text-sm font-medium ${transferType === 'external' ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-600'}`}
+                    >
+                      External
+                    </button>
+                </div>
+
                 <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">From Account</label>
                     <select value={fromAccount} onChange={(e) => setFromAccount(e.target.value)} className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
@@ -130,39 +189,47 @@ const Transfer: React.FC<TransferProps> = ({ accounts, onTransactionComplete, on
                     </select>
                 </div>
 
-                {/* To Account (Internal) or New Account Form */}
-                <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">To Account</label>
-                    <div className="space-y-4">
-                        <select value={toAccount} onChange={(e) => setToAccount(e.target.value)} disabled={isCreatingNewAccount} className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100">
-                            <option value="">Select an existing account...</option>
-                            {accounts.filter(acc => acc.id !== fromAccount).map((account) => (
-                                <option key={account.id} value={account.id}>{account.name}</option>
-                            ))}
-                        </select>
-                        
-                        <div className="relative flex items-start">
-                            <div className="flex items-center h-5">
-                                <input id="new-account-checkbox" type="checkbox" checked={isCreatingNewAccount} onChange={(e) => setIsCreatingNewAccount(e.target.checked)} className="focus:ring-blue-500 h-4 w-4 text-blue-600 border-gray-300 rounded" />
+                {transferType === 'internal' ? (
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">To Account</label>
+                        <div className="space-y-4">
+                            <select value={toAccount} onChange={(e) => setToAccount(e.target.value)} disabled={isCreatingNewAccount} className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100">
+                                <option value="">Select an existing account...</option>
+                                {accounts.filter(acc => acc.id !== fromAccount).map((account) => (
+                                    <option key={account.id} value={account.id}>{account.name}</option>
+                                ))}
+                            </select>
+                            
+                            <div className="relative flex items-start">
+                                <div className="flex items-center h-5">
+                                    <input id="new-account-checkbox" type="checkbox" checked={isCreatingNewAccount} onChange={(e) => setIsCreatingNewAccount(e.target.checked)} className="focus:ring-blue-500 h-4 w-4 text-blue-600 border-gray-300 rounded" />
+                                </div>
+                                <div className="ml-3 text-sm">
+                                    <label htmlFor="new-account-checkbox" className="font-medium text-gray-700">Create a new account for this transfer</label>
+                                </div>
                             </div>
-                            <div className="ml-3 text-sm">
-                                <label htmlFor="new-account-checkbox" className="font-medium text-gray-700">Create a new account for this transfer</label>
-                            </div>
+
+                            {isCreatingNewAccount && (
+                                <div className="p-4 border rounded-lg space-y-3 bg-blue-50">
+                                    <input type="text" value={newAccountName} onChange={e => setNewAccountName(e.target.value)} placeholder="New Account Name" className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                                    <select value={newAccountType} onChange={e => setNewAccountType(e.target.value as 'checking' | 'savings')} className="w-full px-3 py-2 border border-gray-300 rounded-md">
+                                        <option value="checking">Checking</option>
+                                        <option value="savings">Savings</option>
+                                    </select>
+                                </div>
+                            )}
                         </div>
-
-                        {isCreatingNewAccount && (
-                            <div className="p-4 border rounded-lg space-y-3 bg-blue-50">
-                                <input type="text" value={newAccountName} onChange={e => setNewAccountName(e.target.value)} placeholder="New Account Name" className="w-full px-3 py-2 border border-gray-300 rounded-md" />
-                                <select value={newAccountType} onChange={e => setNewAccountType(e.target.value as any)} className="w-full px-3 py-2 border border-gray-300 rounded-md">
-                                    <option value="checking">Checking</option>
-                                    <option value="savings">Savings</option>
-                                </select>
-                            </div>
-                        )}
                     </div>
-                </div>
+                ) : (
+                    <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
+                        <label className="block text-sm font-medium text-gray-700">External Recipient</label>
+                        <input type="text" value={externalRecipient.name} onChange={e => setExternalRecipient(prev => ({ ...prev, name: e.target.value }))} placeholder="Recipient name" className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                        <input type="text" value={externalRecipient.bankName} onChange={e => setExternalRecipient(prev => ({ ...prev, bankName: e.target.value }))} placeholder="Bank name" className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                        <input type="text" value={externalRecipient.accountNumber} onChange={e => setExternalRecipient(prev => ({ ...prev, accountNumber: e.target.value }))} placeholder="Account number" className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                        <input type="text" value={externalRecipient.routingNumber} onChange={e => setExternalRecipient(prev => ({ ...prev, routingNumber: e.target.value }))} placeholder="Routing number" className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                    </div>
+                )}
 
-                {/* Amount */}
                 <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">Amount</label>
                     <div className="relative">
@@ -173,12 +240,14 @@ const Transfer: React.FC<TransferProps> = ({ accounts, onTransactionComplete, on
                         <p className="mt-1 text-sm text-red-600 flex items-center"><AlertCircle className="h-4 w-4 mr-1"/>Insufficient funds</p>
                     )}
                 </div>
+                <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Description</label>
+                    <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" placeholder="Optional memo" />
+                </div>
             </div>
 
-            {/* Transfer Preview */}
             <div className="bg-gray-50 rounded-xl p-6">
                 <h3 className="font-semibold text-gray-900 mb-4">Transfer Summary</h3>
-                {/* Preview logic can be simplified or enhanced as needed */}
                 <div className="space-y-4">
                     {selectedFromAccount && (
                         <div className="flex items-center justify-between p-4 bg-white rounded-lg">
@@ -186,13 +255,19 @@ const Transfer: React.FC<TransferProps> = ({ accounts, onTransactionComplete, on
                         </div>
                     )}
                     <div className="flex justify-center"><ArrowRight className="h-6 w-6 text-gray-400" /></div>
-                    {isCreatingNewAccount && newAccountName ? (
+                    {isCreatingNewAccount && newAccountName && (
                          <div className="flex items-center justify-between p-4 bg-white rounded-lg">
                             <p>To New Account: {newAccountName}</p> <span className="text-green-600">+${transferAmount.toLocaleString()}</span>
                          </div>
-                    ) : selectedToAccount && (
+                    )}
+                    {!isCreatingNewAccount && selectedToAccount && (
                         <div className="flex items-center justify-between p-4 bg-white rounded-lg">
                              <p>To: {selectedToAccount.name}</p> <span className="text-green-600">+${transferAmount.toLocaleString()}</span>
+                        </div>
+                    )}
+                    {transferType === 'external' && externalRecipient.name && (
+                        <div className="flex items-center justify-between p-4 bg-white rounded-lg">
+                             <p>To: {externalRecipient.name}</p> <span className="text-green-600">+${transferAmount.toLocaleString()}</span>
                         </div>
                     )}
                 </div>
@@ -200,7 +275,7 @@ const Transfer: React.FC<TransferProps> = ({ accounts, onTransactionComplete, on
         </div>
 
         <div className="mt-8 flex justify-center">
-            <button onClick={handleTransfer} disabled={isProcessing || !fromAccount || !amount || (!toAccount && !isCreatingNewAccount) || (isCreatingNewAccount && !newAccountName)} className="px-8 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center">
+            <button onClick={handleTransfer} disabled={isProcessing || !canSubmit} className="px-8 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center">
                 {isProcessing ? 'Processing...' : 'Complete Transfer'}
             </button>
         </div>

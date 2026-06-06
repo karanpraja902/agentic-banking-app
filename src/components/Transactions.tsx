@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, Filter, Calendar, TrendingUp, TrendingDown, ArrowUpRight, Eye } from 'lucide-react';
+import { Search, Filter, TrendingUp, TrendingDown, ArrowUpRight, Eye } from 'lucide-react';
 import type { Account, Transaction } from '../types/banking';
 
 interface TransactionsProps {

@@ -132,7 +132,7 @@ const Analytics: React.FC<AnalyticsProps> = ({ transactions, accounts }) => {
             </ResponsiveContainer>
           </div>
           <div className="grid grid-cols-2 gap-2 mt-4">
-            {pieData.map((item, index) => (
+            {pieData.map((item) => (
               <div key={item.category} className="flex items-center space-x-2">
                 <div 
                   className="w-3 h-3 rounded-full" 

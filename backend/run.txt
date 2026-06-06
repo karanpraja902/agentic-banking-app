@@ -1,0 +1,2 @@
+LOCAL_SQLITE_DB=true ENABLE_DOCUMENT_RAG=false python launcher.py
+source venv/bin/activate

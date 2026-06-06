@@ -1,8 +1,8 @@
-# import urllib.parse
 import uuid
 from datetime import datetime
 import json
 import time
+import urllib.parse
 from dateutil.relativedelta import relativedelta
 # from sqlalchemy import create_engine
 from sqlalchemy.pool import QueuePool
@@ -11,15 +11,13 @@ from flask import Flask, jsonify, request
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from dotenv import load_dotenv
-from langchain_openai import AzureOpenAIEmbeddings, AzureChatOpenAI
 from langchain_community.vectorstores.utils import DistanceStrategy
 from langchain_sqlserver import SQLServer_VectorStore
-from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
-from langgraph.store.memory import InMemoryStore
+from langchain_core.messages import HumanMessage, AIMessage
 
-from shared.db_connect import fabricsql_connection_bank_db
+from shared.db_connect import fabricsql_connection_bank_db, get_bank_database_uri, is_local_sqlite_uri
 from shared.utils import get_user_id
-import requests  # For calling analytics service
+import requests
 from langgraph.prebuilt import create_react_agent
 from shared.utils import _serialize_messages
 
@@ -32,7 +30,14 @@ CORS(app)
 global fixed_user_id
 fixed_user_id = get_user_id()  # For simplicity, using a fixed user ID
 
-# --- Azure OpenAI Configuration ---
+# --- AI Configuration ---
+AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini").lower()
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "models/text-embedding-004")
+VECTOR_EMBEDDING_LENGTH = int(os.getenv("VECTOR_EMBEDDING_LENGTH", "768" if AI_PROVIDER == "gemini" else "1536"))
+ENABLE_DOCUMENT_RAG = os.getenv("ENABLE_DOCUMENT_RAG", "false").lower() == "true"
+
 AZURE_OPENAI_KEY = os.getenv("AZURE_OPENAI_KEY")
 AZURE_OPENAI_ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT")
 AZURE_OPENAI_DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT")
@@ -41,55 +46,75 @@ AZURE_OPENAI_EMBEDDING_DEPLOYMENT = os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT
 # Analytics service URL
 ANALYTICS_SERVICE_URL = "http://127.0.0.1:5002"
 
-if not all([AZURE_OPENAI_KEY, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT, AZURE_OPENAI_EMBEDDING_DEPLOYMENT]):
-    print("⚠️  Warning: One or more Azure OpenAI environment variables are not set.")
-    ai_client = None
-    embeddings_client = None
-else:
-    ai_client = AzureChatOpenAI(
-        azure_endpoint=AZURE_OPENAI_ENDPOINT,
-        api_version="2024-10-21",
-        api_key=AZURE_OPENAI_KEY,
-        azure_deployment=AZURE_OPENAI_DEPLOYMENT 
-    )
-    embeddings_client = AzureOpenAIEmbeddings(
-        azure_deployment=AZURE_OPENAI_EMBEDDING_DEPLOYMENT,
-        openai_api_version="2024-10-21",
-        azure_endpoint=AZURE_OPENAI_ENDPOINT,
-        api_key=AZURE_OPENAI_KEY,
-    )
+ai_client = None
+embeddings_client = None
 
-# Database configuration for Azure SQL (banking data)
-app.config['SQLALCHEMY_DATABASE_URI'] = "mssql+pyodbc://"
-app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
-    'creator': fabricsql_connection_bank_db,
-    'poolclass': QueuePool,
-    'pool_size': 5,
-    'max_overflow': 10,
-    'pool_pre_ping': True,
-    'pool_recycle': 3600,
-    'pool_reset_on_return': 'rollback'
-}
+if AI_PROVIDER == "gemini":
+    if not GOOGLE_API_KEY:
+        print("⚠️  Warning: GOOGLE_API_KEY is not set. Gemini features are disabled.")
+    else:
+        from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
+
+        ai_client = ChatGoogleGenerativeAI(
+            model=GEMINI_MODEL,
+            google_api_key=GOOGLE_API_KEY,
+            temperature=0,
+        )
+        embeddings_client = GoogleGenerativeAIEmbeddings(
+            model=GEMINI_EMBEDDING_MODEL,
+            google_api_key=GOOGLE_API_KEY,
+        )
+elif AI_PROVIDER == "azure-openai":
+    if not all([AZURE_OPENAI_KEY, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT, AZURE_OPENAI_EMBEDDING_DEPLOYMENT]):
+        print("⚠️  Warning: One or more Azure OpenAI environment variables are not set.")
+    else:
+        from langchain_openai import AzureChatOpenAI, AzureOpenAIEmbeddings
+
+        ai_client = AzureChatOpenAI(
+            azure_endpoint=AZURE_OPENAI_ENDPOINT,
+            api_version="2024-10-21",
+            api_key=AZURE_OPENAI_KEY,
+            azure_deployment=AZURE_OPENAI_DEPLOYMENT
+        )
+        embeddings_client = AzureOpenAIEmbeddings(
+            azure_deployment=AZURE_OPENAI_EMBEDDING_DEPLOYMENT,
+            openai_api_version="2024-10-21",
+            azure_endpoint=AZURE_OPENAI_ENDPOINT,
+            api_key=AZURE_OPENAI_KEY,
+        )
+else:
+    print(f"⚠️  Warning: Unsupported AI_PROVIDER '{AI_PROVIDER}'. AI features are disabled.")
+
+bank_database_uri = get_bank_database_uri()
+app.config['SQLALCHEMY_DATABASE_URI'] = bank_database_uri
+if is_local_sqlite_uri(bank_database_uri):
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+        'connect_args': {'check_same_thread': False},
+    }
+else:
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+        'creator': fabricsql_connection_bank_db,
+        'poolclass': QueuePool,
+        'pool_size': 5,
+        'max_overflow': 10,
+        'pool_pre_ping': True,
+        'pool_recycle': 3600,
+        'pool_reset_on_return': 'rollback'
+    }
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 db = SQLAlchemy(app)
 
-# Vector Store Initialization
-server = os.getenv('DB_SERVER')
-database = os.getenv('DB_DATABASE')
-driver = os.getenv('DB_DRIVER', 'ODBC Driver 18 for SQL Server')
-
-connection_string = os.getenv('FABRIC_SQL_CONNECTION_URL_BANK_DATA')
-
-connection_url = f"mssql+pyodbc:///?odbc_connect={connection_string}"
+connection_string = os.getenv("BANK_DB_CONNECTION_URL") or os.getenv("FABRIC_SQL_CONNECTION_URL_BANK_DATA")
+connection_url = f"mssql+pyodbc:///?odbc_connect={urllib.parse.quote_plus(connection_string)}" if connection_string else None
 
 vector_store = None
-if embeddings_client:
+if ENABLE_DOCUMENT_RAG and embeddings_client and connection_url:
     vector_store = SQLServer_VectorStore(
         connection_string=connection_url,
         table_name="DocsChunks_Embeddings",
         embedding_function=embeddings_client,
-        embedding_length=1536,
+        embedding_length=VECTOR_EMBEDDING_LENGTH,
         distance_strategy=DistanceStrategy.COSINE,
     )
 
@@ -104,7 +129,6 @@ def to_dict_helper(instance):
     return d
 
 from langgraph.checkpoint.memory import MemorySaver
-from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from collections import defaultdict
 
 def reconstruct_messages_from_history(history_data):
@@ -215,10 +239,11 @@ def call_analytics_service(endpoint, method='POST', data=None):
         return None
 
 
-# AI Chatbot Tool Definitions (same as before)
-def get_user_accounts(user_id: str = fixed_user_id) -> str:
-    """Retrieves all accounts for a given user."""
+# AI Chatbot Tool Definitions
+def get_user_accounts() -> str:
+    """Retrieves all accounts for the currently signed-in banking user."""
     try:
+        user_id = fixed_user_id
         accounts = Account.query.filter_by(user_id=user_id).all()
         if not accounts:
             return "No accounts found for this user."
@@ -229,9 +254,10 @@ def get_user_accounts(user_id: str = fixed_user_id) -> str:
     except Exception as e:
         return f"Error retrieving accounts: {str(e)}"
 
-def get_transactions_summary(user_id: str = fixed_user_id, time_period: str = 'this month', account_name: str = None) -> str:
-    """Provides a summary of the user's spending. Can be filtered by a time period and a specific account."""
+def get_transactions_summary(time_period: str = 'this month', account_name: str = None) -> str:
+    """Provides a spending summary for the currently signed-in user. Can be filtered by time period and account name."""
     try:
+        user_id = fixed_user_id
         query = db.session.query(Transaction.category, db.func.sum(Transaction.amount).label('total_spent')).filter(
             Transaction.type == 'payment'
         )
@@ -290,11 +316,12 @@ def search_support_documents(user_question: str) -> str:
         print(f"ERROR in search_support_documents: {e}")
         return "An error occurred while searching for support documents."
 
-def create_new_account(user_id: str = fixed_user_id, account_type: str = 'checking', name: str = None, balance: float = 0.0) -> str:
-    """Creates a new bank account for the user."""
+def create_new_account(account_type: str = 'checking', name: str = None, balance: float = 0.0) -> str:
+    """Creates a new bank account for the currently signed-in user."""
     if not name:
         return json.dumps({"status": "error", "message": "An account name is required."})
     try:
+        user_id = fixed_user_id
         new_account = Account(user_id=user_id, account_type=account_type, balance=balance, name=name)
         db.session.add(new_account)
         db.session.commit()
@@ -306,11 +333,12 @@ def create_new_account(user_id: str = fixed_user_id, account_type: str = 'checki
         db.session.rollback()
         return f"Error creating account: {str(e)}"
 
-def transfer_money(user_id: str = fixed_user_id, from_account_name: str = None, to_account_name: str = None, amount: float = 0.0, to_external_details: dict = None) -> str:
-    """Transfers money between user's accounts or to an external account."""
+def transfer_money(from_account_name: str = None, to_account_name: str = None, amount: float = 0.0, to_external_details: dict = None) -> str:
+    """Transfers money for the currently signed-in user between owned accounts or to an external account."""
     if not from_account_name or (not to_account_name and not to_external_details) or amount <= 0:
         return json.dumps({"status": "error", "message": "Missing required transfer details."})
     try:
+        user_id = fixed_user_id
         from_account = Account.query.filter_by(user_id=user_id, name=from_account_name).first()
         if not from_account:
             return json.dumps({"status": "error", "message": f"Account '{from_account_name}' not found."})
@@ -347,7 +375,7 @@ def handle_accounts():
         return jsonify([acc.to_dict() for acc in accounts])
     if request.method == 'POST':
         data = request.json
-        account_str = create_new_account(user_id=user_id, account_type=data.get('account_type'), name=data.get('name'), balance=data.get('balance', 0))
+        account_str = create_new_account(account_type=data.get('account_type'), name=data.get('name'), balance=data.get('balance', 0))
         return jsonify(json.loads(account_str)), 201
     
 @app.route('/api/transactions', methods=['GET', 'POST'])
@@ -361,7 +389,7 @@ def handle_transactions():
     if request.method == 'POST':
         data = request.json
         result_str = transfer_money(
-            user_id=user_id, from_account_name=data.get('from_account_name'), to_account_name=data.get('to_account_name'),
+            from_account_name=data.get('from_account_name'), to_account_name=data.get('to_account_name'),
             amount=data.get('amount'), to_external_details=data.get('to_external_details')
         )
         result = json.loads(result_str)
@@ -370,7 +398,7 @@ def handle_transactions():
 @app.route('/api/chatbot', methods=['POST'])
 def chatbot():
     if not ai_client:
-        return jsonify({"error": "Azure OpenAI client is not configured."}), 503
+        return jsonify({"error": f"{AI_PROVIDER} client is not configured."}), 503
 
     data = request.json
     messages = data.get("messages", [])
@@ -406,6 +434,8 @@ def chatbot():
         checkpointer=session_memory,
         prompt="""
         - You are a customer support agent.
+        - The user is already authenticated in this demo app. Never ask for a user ID.
+        - For account, balance, spending, transfer, or account creation requests, use the provided tools directly.
         - You can use the provided tools to answer user questions and perform tasks.
         - If you were unable to find an answer, inform the user.
         - Do not use your general knowledge to answer questions.""",

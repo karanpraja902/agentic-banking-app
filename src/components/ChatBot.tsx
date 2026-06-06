@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Bot, User } from 'lucide-react';
+import { Send } from 'lucide-react';
 
 // Simplified ChatMessage interface for the frontend
 interface ChatMessage {
@@ -7,11 +7,7 @@ interface ChatMessage {
   content: string;
 }
 
-interface ChatBotProps {
-  // The backend now handles all logic, so no props are needed
-}
-
-const ChatBot: React.FC<ChatBotProps> = () => {
+const ChatBot: React.FC = () => {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: "assistant",
