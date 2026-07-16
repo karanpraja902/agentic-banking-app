@@ -12,7 +12,7 @@ Through a hands-on interface, users can see the practical difference between wri
 
 ### Banking Application
 
-- **The Banking Dashboard**: A central hub to view account balance and navigate the application.
+- **The Banking Dashboard**: A central hub to view account balance and navigate to the application.
 - **Transactions (OLTP)**: View a real-time list of all past transactions. This demonstrates a typical high-volume, read-heavy OLTP workload.
 - **Money Transfer (OLTP)**: Perform transfers between accounts. This showcases a classic atomic, write-heavy OLTP operation that must be fast and reliable.
 - **Financial Analytics (OLAP)**: Explore an analytics dashboard with charts and summaries of spending habits. This represents an OLAP workload, running complex, aggregate queries over a large dataset.
